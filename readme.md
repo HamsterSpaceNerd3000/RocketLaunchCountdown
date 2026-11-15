@@ -1,26 +1,28 @@
-# RocketLaunchCountdown
+# RocketLaunchCountdown — CustomTkinter rewrite
 
-RocketLaunchCountdown is a python made software to operate countdown timers, go/nogo indicators, and concerns for a Rocket Launch livestream. 
+A single-process replacement for the DearPyGui application. Countdown, status, and concerns popouts are managed by the main application, with no separate scripts or frame-by-frame JSON state export.
 
-## Latest release
+## Install and run
 
-[RocketLaunchCountdown 0.8.0](https://github.com/HamsterSpaceNerd3000/RocketLaunchCountdown/releases/tag/v0.8.0)
+Python 3.10+ required.
 
-### Features added
+```bash
+pip install -r requirements.txt
+python main.py
+```
 
-- Full rewrite of the entire program, using a new GUI library.
-- Replaced HTML files with seperate popouts that are their own exes.
-- Fixed many bugs present in pre-0.8.0 (This was done mostly by the rewrite).
-- Added auto hold and reset time.
-- New logo!
-- Much more!
+The app reads/writes `~/Documents/RocketLaunchCountdown/config.json`, compatible with the original configuration keys. Google Sheets CSV export requires a sheet accessible via its export URL (public or otherwise authorized without an interactive login).
 
-## OBS instructions
+## Behavior
 
-Using this in OBS is much easier now.
+- Start accepts HH:MM:SS; hold pauses and resumes the timer. Holds below the configured minimum recycle the remaining countdown to that minimum.
+- Auto-hold triggers once per countdown when the remaining time reaches the configured threshold.
+- Scrub before T0 displays SCRUB; at/after T0 displays RUD.
+- Status buttons cycle NO-GO → GO → N/A. Spreadsheet sync overrides manual status when enabled.
+- Weather values of 60% or above are green; 45–59.999% amber; below 45% red.
+- Use **Open Countdown**, **Open Status**, and **Open Concerns** for independent OBS-capturable windows. Closing them does not stop the countdown.
+- All Tk widgets update on the GUI thread. A single background worker fetches sheet data and hands results back through a queue.
 
-- Simply create a window capture for each popout.
+## Notes
 
-## Install instructions
-
-Install is simple: download the installer, run it, and follow the prompts to install RocketLaunchCountdown.
+CustomTkinter does not natively provide transparent window backgrounds for OBS; use window capture and OBS chroma key if needed. The original application's `countdown_state.json` is no longer generated because all windows share state directly. This project has been syntax-checked but not visually tested in a desktop environment.

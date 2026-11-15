@@ -1,111 +1,91 @@
-# RLCs spreadsheet handler. This exists to pull data from a spreadsheet and use that data to fill in data in the main script, instead of doing it by hand in the UI
-
-# Imports
-import settings
-import requests
+"""Fetch a Google Sheets CSV export once and extract configured cells."""
 import csv
 import io
 import re
-import errors
+from urllib.parse import urlparse
+import requests
 
+CELL=re.compile(r'^([A-Z]+)([1-9][0-9]*)$',re.I)
+RANGE = re.compile(
+    r'^([A-Z]+[1-9][0-9]*):([A-Z]+[1-9][0-9]*)$',
+    re.I
+)
+SHEET=re.compile(r'^/spreadsheets/d/([a-zA-Z0-9_-]+)')
 
-def load_sheet_data():
-    """
-    Function to load latest sheet data, recieves all needed info from settings json.
-    """
-    # Load latest settings
-    defaults = settings.defaults
-
-    sheet_url = None
-
-    # Default return structure
-    results = {
-        "weather": "N/A",
-        "range": "N/A",
-        "vehicle": "N/A",
-        "concerns": "No Data"
-    }
-
-    # Extract sheet
+def load_sheet_data(config):
+    url=str(config.get('spreadsheet_link','')).strip()
+    if not url: return {'error':'Spreadsheet link not configured'}
+    parsed=urlparse(url)
+    match=SHEET.match(parsed.path)
+    if parsed.scheme!='https' or parsed.netloc!='docs.google.com' or not match:
+        return {'error':'Invalid Google Sheets URL'}
+    gid=str(config.get('sheet_gid','0')).strip() or '0'
+    if not gid.isdigit(): return {'error':'Spreadsheet GID must be numeric'}
+    targets={k:config.get(f'{k}_sheet_cell','') for k in ('weather','range','vehicle','concerns')}
+    for cell in targets.values():
+        if str(cell).strip() and not (
+            CELL.fullmatch(str(cell).strip())
+            or RANGE.fullmatch(str(cell).strip())
+        ):
+            return {'error':f'Invalid cell reference: {cell}'}
+    export=f'https://docs.google.com/spreadsheets/d/{match.group(1)}/export'
     try:
-        sheet_url = defaults.get("spreadsheet_link", "").strip()
-    except:
-        pass
-
-    # Sheet GID
-    user_gid = str(defaults.get("sheet_gid", "0")).strip()
-    # Map internal targets to cell locations
-    targets = {
-        "weather": defaults.get("weather_sheet_cell", ""),
-        "range": defaults.get("range_sheet_cell", ""),
-        "vehicle": defaults.get("vehicle_sheet_cell", ""),
-        "concerns": defaults.get("concerns_sheet_cell", "")
-    }
-    
-    # Catch an empty sheet link
-    if not user_gid: user_gid = "0"
-
-    if not sheet_url or "http" not in sheet_url:
-        return {"error": errors.get_error(100)}
-
-    # 1. Clean the URL: Remove everything after the Spreadsheet ID
-    # This strips /edit, /view, #gid=..., etc.
-    if "/d/" in sheet_url:
-        # Splits at the ID and keeps the prefix + ID
-        base_parts = sheet_url.split("/")
-        # Reconstructs: https://docs.google.com/spreadsheets/d/[ID]
-        try:
-            d_index = base_parts.index("d")
-            base_url = "/".join(base_parts[:d_index + 2])
-        except ValueError:
-            base_url = sheet_url.split("/edit")[0]
-    else:
-        base_url = sheet_url.split("/edit")[0]
-
-    # 2. Construct the clean export URL
-    export_url = f"{base_url}/export?format=csv&gid={user_gid}"
-    try:
-        response = requests.get(export_url, timeout=5)
+        response=requests.get(export,params={'format':'csv','gid':gid},timeout=5)
         response.raise_for_status()
+        grid=list(csv.reader(io.StringIO(response.text)))
+    except requests.RequestException as exc:
+        return {'error':f'Spreadsheet sync failed: {exc}'}
+    result={'weather':'N/A','range':'N/A','vehicle':'N/A','concerns':'No Data'}
+    
+    def coordinates(ref):
+        m = CELL.fullmatch(ref)
 
-        csv_data = list(csv.reader(io.StringIO(response.text)))
+        col = 0
+        for char in m.group(1).upper():
+            col = col * 26 + ord(char) - 64
 
-        def parse_cell(cell_ref, data_grid):
-            if not cell_ref or not isinstance(cell_ref, str):
-                return None
-            
-            match = re.match(r"([A-Z]+)(\d+)", cell_ref.upper())
-            if not match:
-                return None
-            
-            col_str, row_str = match.groups()
+        return int(m.group(2)) - 1, col - 1
 
-            # Col conversion
-            col_idx = 0
-            for char in col_str:
-                col_idx = col_idx * 26 + (ord(char) - ord('A') + 1)
-            col_idx -= 1
 
-            # Row conversion
-            row_idx = int(row_str) - 1
+    for key, cell in targets.items():
+        ref = str(cell).strip().upper()
 
-            if row_idx < len(data_grid) and col_idx < len(data_grid[row_idx]):
-                return data_grid[row_idx][col_idx]
-            return None
-        for key, cell_location in targets.items():
-            value = parse_cell(cell_location, csv_data)
-            if value is not None and value.strip() != "":
-                raw_val = value.strip()
+        if not ref:
+            continue
 
-                if key == "weather" and "%" in raw_val:
-                    try:
-                        num_val = int(raw_val.replace("%", ""))
-                        results[key] = raw_val
-                    except ValueError:
-                        results[key] = raw_val
-                else:
-                    results[key] = raw_val
-    except Exception as e:
-        return {"error": errors.get_error(101)}
+        match = RANGE.fullmatch(ref)
 
-    return results
+        if match:
+            r1, c1 = coordinates(match.group(1))
+            r2, c2 = coordinates(match.group(2))
+
+        elif CELL.fullmatch(ref):
+            r1, c1 = coordinates(ref)
+            r2, c2 = r1, c1
+
+        else:
+            continue
+
+        if r1 > r2 or c1 > c2:
+            return {'error': f'Invalid cell range: {cell}'}
+
+        values = []
+
+        for row in range(r1, r2 + 1):
+            if row >= len(grid):
+                continue
+
+            for col in range(c1, c2 + 1):
+                if col < len(grid[row]):
+                    value = grid[row][col].strip()
+
+                    if value:
+                        values.append(value)
+
+        if values:
+            if key == 'concerns':
+                result[key] = ', '.join(values)
+            else:
+                result[key] = values[0]
+
+    return result
