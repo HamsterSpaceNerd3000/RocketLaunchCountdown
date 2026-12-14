@@ -15,6 +15,7 @@ DEFAULTS = {
     'weather_sheet_cell':'','range_sheet_cell':'','vehicle_sheet_cell':'',
     'concerns_sheet_cell': '',
     'sheet_gid': '',
+    'timeline_corner_radius': 24,
 
     # Custom UI theme
     'theme': {
@@ -30,13 +31,20 @@ DEFAULTS = {
         'warning': '#F59E0B',
         'hold': "#C67E09",
         'scrub': '#EF4444',
-        'popout_bg': '#080B12'
+        'popout_bg': '#080B12',
+        'timeline_bg': '#3B3B3B',
+        'timeline_complete': '#006600',
+        'timeline_ready': '#9C7800',
+        'timeline_failed': '#C00000',
+        'timeline_pending': '#505050',
+        'timeline_text': '#FFFFFF'
     },
     'font_url': "",
     "popout_font_scales": {
         "countdown": 1.0,
         "status": 1.0,
-        "concerns": 1.0
+        "concerns": 1.0,
+        "timeline": 1.0
     },
     "streams": [
         {
@@ -56,6 +64,7 @@ def load():
 
             if isinstance(saved, dict):
                 data.update(saved)
+                data.pop("timeline_visible_events", None)
 
                 # Merge theme settings with defaults.
                 theme = deepcopy(DEFAULTS["theme"])

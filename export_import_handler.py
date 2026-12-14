@@ -97,7 +97,7 @@ def validate_settings(imported):
     # Validate individual popout font scales.
     scales = validated.get("popout_font_scales", {})
 
-    for kind in ("countdown", "status", "concerns"):
+    for kind in ("countdown", "status", "concerns", "timeline"):
         scale = scales.get(kind, 1.0)
 
         if not isinstance(scale, (int, float)):

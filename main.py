@@ -18,10 +18,11 @@ from spreadsheet_handler import load_sheet_data
 from font_manager import load_google_font, parse_font_url
 from export_import_handler import export_rlc, import_rlc, RLCError
 from stream_handler import StreamManager
+from timeline_handler import TimelineDisplay
 
 ctk.set_appearance_mode('dark')
 ctk.set_default_color_theme('blue')
-VERSION='1.0.1'
+VERSION='1.1.0'
 KEYS=('WEATHER','RANGE','VEHICLE')
 LABELS=('NO-GO','GO','N/A')
 COLORS=('#ef4444','#22c55e','#9ca3af')
@@ -492,6 +493,7 @@ class App(ctk.CTk):
         self.cfg=config_store.load()
         self.timer=Countdown()
         self.displays={}
+        self.timeline_data = None
         self.statuses={k:2 for k in KEYS}
         self.status_values={k:'N/A' for k in KEYS}
         self.concerns_text=str(self.cfg['manual_concerns'])
@@ -684,7 +686,7 @@ class App(ctk.CTk):
         pops=ctk.CTkFrame(main,fg_color='#151c2a');pops.pack(fill='x',pady=6)
         ctk.CTkLabel(pops,text='OBS / DISPLAY WINDOWS',font=('Arial',17,'bold')).pack(anchor='w',padx=18,pady=(12,6))
         pr=ctk.CTkFrame(pops,fg_color='transparent');pr.pack(fill='x',padx=12,pady=(0,12))
-        for i,(label,kind) in enumerate((('Countdown','countdown'),('Status','status'),('Concerns','concerns'))):
+        for i,(label,kind) in enumerate((('Countdown','countdown'),('Status','status'),('Concerns','concerns'),('Timeline','timeline'))):
             ctk.CTkButton(pr,text=f'Open {label}',command=lambda k=kind:self.open_display(k)).grid(row=0,column=i,padx=6,sticky='ew')
             pr.grid_columnconfigure(i,weight=1)
 
@@ -1714,7 +1716,7 @@ class App(ctk.CTk):
     def open_display(self,kind):
         win=self.displays.get(kind)
         if win and win.winfo_exists(): win.lift();win.focus_force();return
-        self.displays[kind]=Display(self,kind)
+        self.displays[kind] = TimelineDisplay(self) if kind == "timeline" else Display(self,kind)
         if self.font_family:
             self.apply_global_font()
 
@@ -1747,6 +1749,7 @@ class App(ctk.CTk):
 
                 if 'error' in data:
                     self.log(data['error']);continue
+                self.timeline_data = data.get("timeline", self.timeline_data)
                 for key in KEYS:
                     raw=str(data.get(key.lower(),'N/A')).strip().upper()
                     self.status_values[key]=raw
@@ -1965,7 +1968,8 @@ class App(ctk.CTk):
         popout_types = {
             "countdown": "Countdown Text Size",
             "status": "Status Text Size",
-            "concerns": "Major Concerns Text Size"
+            "concerns": "Major Concerns Text Size",
+            "timeline": "Timeline Text Size"
         }
 
         font_scales = self.cfg.setdefault(
@@ -1973,7 +1977,8 @@ class App(ctk.CTk):
             {
                 "countdown": 1.0,
                 "status": 1.0,
-                "concerns": 1.0
+                "concerns": 1.0,
+                "timeline": 1.0
             }
         )
 
@@ -2085,6 +2090,14 @@ class App(ctk.CTk):
             "Text Colors": [
                 ("Primary Text", "primary_text"),
                 ("Secondary Text", "secondary_text")
+            ],
+            "Timeline Colors": [
+                ("Background", "timeline_bg"),
+                ("Complete", "timeline_complete"),
+                ("Ready", "timeline_ready"),
+                ("Failed", "timeline_failed"),
+                ("Pending", "timeline_pending"),
+                ("Text", "timeline_text")
             ],
             "Status Colors": [
                 ("GO", "go"),
