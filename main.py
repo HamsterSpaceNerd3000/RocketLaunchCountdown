@@ -40,10 +40,7 @@ class Display(ctk.CTkToplevel):
     def __init__(self, app, kind):
         super().__init__(app)
 
-        icon_path = Path(__file__).resolve().parent / "database" / "RLCLogo.ico"
-
-        if icon_path.exists():
-            self.after(200, lambda: self.iconbitmap(str(icon_path)))
+        app.apply_window_icon(self)
 
         self.app = app
         self.kind = kind
@@ -490,12 +487,7 @@ class App(ctk.CTk):
     def __init__(self):
         super().__init__()
 
-        from pathlib import Path
-
-        icon_path = Path(__file__).resolve().parent / "database" / "RLCLogo.ico"
-
-        if icon_path.exists():
-            self.iconbitmap(str(icon_path))
+        self.apply_window_icon(self)
 
         self.cfg=config_store.load()
         self.timer=Countdown()
@@ -536,6 +528,30 @@ class App(ctk.CTk):
         self.after(100,self.poll_messages)
         self.after(1000,self.sync_loop)
         self.log('System ready.')
+
+
+    def apply_window_icon(self, window):
+        """Apply the RLC logo to a window."""
+
+        icon_path = (
+            Path(__file__).resolve().parent
+            / "database"
+            / "RLCLogo.ico"
+        )
+
+        if not icon_path.exists():
+            return
+
+        def set_icon():
+            try:
+                if window.winfo_exists():
+                    window.iconbitmap(str(icon_path))
+            except tk.TclError:
+                pass
+
+        # Delay slightly so Windows has time to create the window.
+        window.after(200, set_icon)
+
 
     def _build(self):
         header=ctk.CTkFrame(self,fg_color='transparent')
@@ -1101,6 +1117,7 @@ class App(ctk.CTk):
 
         win = ctk.CTkToplevel(self)
         self.stream_window = win
+        self.apply_window_icon(win)
         win.title("Stream Manager")
         win.geometry("700x600")
         win.minsize(540, 400)
@@ -1443,14 +1460,112 @@ class App(ctk.CTk):
 
             row["last_state"] = state
 
+
+        def start_all_streams():
+            """Start every configured stream that is not already active."""
+
+            if not save_streams():
+                return
+
+            active = self.stream_manager.get_streams()
+            started = 0
+            errors = []
+
+            for row in rows:
+                try:
+                    url = row["url"].get().strip()
+                    port = int(row["port"].get().strip())
+
+                    # Skip streams that are already managed.
+                    if port in active:
+                        continue
+
+                    self.stream_manager.start_stream(url, port)
+                    row["managed_port"] = port
+                    started += 1
+
+                except (ValueError, RuntimeError) as exc:
+                    errors.append(
+                        f"{row['name'].get().strip()}: {exc}"
+                    )
+
+            for row in rows:
+                refresh_row(row)
+
+            self.log(f"Started {started} stream(s)")
+
+            if errors:
+                messagebox.showerror(
+                    "Stream Start Errors",
+                    "\n".join(errors),
+                    parent=win
+                )
+
+
+        def stop_all_streams():
+            """Stop every active Streamlink feed."""
+
+            active = self.stream_manager.get_streams()
+
+            if not active:
+                return
+
+            self.stream_manager.stop_all()
+
+            for row in rows:
+                refresh_row(row)
+
+            self.log(
+                f"Stopping {len(active)} stream(s)"
+            )
+
+
+                
         def refresh_all():
+            """Refresh stream statuses and bulk controls."""
+
             if not win.winfo_exists():
                 return
 
             for row in list(rows):
                 refresh_row(row)
 
+            active = self.stream_manager.get_streams()
+
+            configured_ports = set()
+
+            for row in rows:
+                try:
+                    configured_ports.add(
+                        int(row["port"].get().strip())
+                    )
+                except ValueError:
+                    pass
+
+            # Start All is available when at least one configured
+            # stream is not currently managed.
+            can_start = any(
+                port not in active
+                for port in configured_ports
+            )
+
+            # Stop All is available whenever a stream is active
+            # or is in the process of starting/reconnecting.
+            can_stop = any(
+                data["status"] != "Stopping"
+                for data in active.values()
+            )
+
+            start_all_button.configure(
+                state="normal" if can_start else "disabled"
+            )
+
+            stop_all_button.configure(
+                state="normal" if can_stop else "disabled"
+            )
+
             win.after(500, refresh_all)
+
 
         def add_new():
             # Find a free default port among configured streams.
@@ -1474,6 +1589,50 @@ class App(ctk.CTk):
 
         for stream in self.cfg.get("streams", []):
             add_stream_row(stream)
+
+
+        # Start All / Stop All controls
+        bulk_controls = ctk.CTkFrame(
+            container,
+            fg_color="transparent"
+        )
+
+        bulk_controls.pack(
+            fill="x",
+            padx=5,
+            pady=(15, 10)
+        )
+
+        start_all_button = ctk.CTkButton(
+            bulk_controls,
+            text="START ALL",
+            fg_color="#16A34A",
+            hover_color="#15803D",
+            command=start_all_streams
+        )
+
+        start_all_button.pack(
+            side="left",
+            fill="x",
+            expand=True,
+            padx=(0, 5)
+        )
+
+        stop_all_button = ctk.CTkButton(
+            bulk_controls,
+            text="STOP ALL",
+            fg_color="#DC2626",
+            hover_color="#B91C1C",
+            command=stop_all_streams
+        )
+
+        stop_all_button.pack(
+            side="left",
+            fill="x",
+            expand=True,
+            padx=(5, 0)
+        )
+
 
         ctk.CTkButton(
             container,
@@ -1729,6 +1888,7 @@ class App(ctk.CTk):
 
     def open_settings(self):
         win = ctk.CTkToplevel(self)
+        self.apply_window_icon(win)
         win.title("Appearance Settings")
         win.geometry("540x720")
         win.minsize(480, 550)
@@ -2117,6 +2277,7 @@ class App(ctk.CTk):
 
     def open_sheet_settings(self):
         win=ctk.CTkToplevel(self);win.title('Google Sheets Settings');win.geometry('560x560');win.transient(self)
+        self.apply_window_icon(win)
         fields={}
         for label,key in (('Spreadsheet URL','spreadsheet_link'),('Sheet GID','sheet_gid'),('Weather cell','weather_sheet_cell'),('Range cell','range_sheet_cell'),('Vehicle cell','vehicle_sheet_cell'),('Concerns cell','concerns_sheet_cell')):
             ctk.CTkLabel(win,text=label).pack(anchor='w',padx=22,pady=(12,2))
